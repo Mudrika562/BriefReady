@@ -9,6 +9,7 @@ from app.schemas import (
     InterpretationLabItem,
     RequirementItem,
     RiskRadarItem,
+    RiskScoreFactor,
     SeverityLevel,
     SummaryStats,
     ValidationReport,
@@ -43,7 +44,7 @@ def verify_source_quote(original_text: str, quote: str | None) -> Tuple[bool, st
     # Whitespace-normalized comparison
     norm_orig = _normalize_whitespace(original_text)
     norm_quote = _normalize_whitespace(cleaned)
-    if norm_quote.lower() in norm_orig.lower():
+    if norm_quote and norm_quote.lower() in norm_orig.lower():
         return True, cleaned
 
     return False, None
@@ -70,7 +71,8 @@ def validate_and_harden_analysis(
        Confirmed items without a verified quote are downgraded to Unclear.
     3. Unclear / Missing items are never initialized as confirmed_by_client.
     4. Interpretation Lab options always retain is_confirmed=False.
-    5. Risk Radar and Clarification Questions are deterministically scored & ranked.
+    5. Risk Radar and Clarification Questions are deterministically scored & ranked
+       with explicit, explainable score factors and consequences.
     """
     quotes_checked = 0
     quotes_verified = 0
@@ -132,7 +134,6 @@ def validate_and_harden_analysis(
         if item.classification == "Unclear" and item.resolution_status == "confirmed_by_client":
             item.resolution_status = "unconfirmed"
         elif item.classification == "Confirmed" and item.quote_verified:
-            # Confirmed items with verified evidence start ready as confirmed_by_client unless edited
             if item.resolution_status == "unconfirmed":
                 item.resolution_status = "confirmed_by_client"
 
@@ -157,12 +158,20 @@ def validate_and_harden_analysis(
                 lab_copy.source_quote = None
                 lab_copy.quote_verified = False
 
+        if not lab_copy.deliverable_difference and len(lab_copy.options) >= 2:
+            lab_copy.deliverable_difference = (
+                f"Choosing '{lab_copy.options[0].label}' yields {lab_copy.options[0].scope_impact.rstrip('.')} "
+                f"versus '{lab_copy.options[1].label}', which {lab_copy.options[1].scope_impact.lower().rstrip('.')}."
+            )
+
         # Ensure every AI option stays explicitly unconfirmed
         for opt in lab_copy.options:
             opt.is_confirmed = False
+            if not opt.deliverable_delta:
+                opt.deliverable_delta = opt.scope_impact
         hardened_lab.append(lab_copy)
 
-    # Deterministic Risk Radar scoring for Unclear & Missing items
+    # Deterministic Risk Radar scoring for Unclear, Missing, or conflicted items
     risk_items, questions = _build_risk_radar_and_questions(
         hardened_reqs, conflicts, hardened_lab
     )
@@ -197,7 +206,7 @@ def validate_and_harden_analysis(
             "Automatic downgrade of any Confirmed item lacking a verified quote",
             "Zero-quote enforcement on Missing items (no fabricated evidence)",
             "AI-generated interpretations locked to unconfirmed possibility status",
-            "Deterministic Risk Radar impact & dependency prioritization",
+            "Explainable Risk Radar scoring via status, impact, dependency, and conflict criteria",
         ],
     )
 
@@ -227,6 +236,44 @@ def _severity_from_score(score: int) -> SeverityLevel:
     return "Low"
 
 
+def _consequence_for_req(req: RequirementItem, blocked: list[str], is_conflicted: bool) -> str:
+    if req.classification == "Missing":
+        if req.category == "timeline":
+            return (
+                "Leaving the target launch date or milestones undefined prevents realistic sprint planning "
+                "and risks silent deadline mismatch."
+            )
+        if req.category == "budget":
+            return (
+                "Without a budget ceiling or phase-1 boundary, the team cannot calibrate custom build effort "
+                "vs. lightweight MVP trade-offs."
+            )
+        if req.category == "responsibility":
+            return (
+                "Unclear ownership of copy, media, or account credentials is a primary cause of blocked QA and delayed launches."
+            )
+        if req.category == "constraint":
+            return (
+                "Missing technical or hosting constraints can force late architectural rework or unexpected infrastructure costs."
+            )
+        return (
+            "Without explicit completion or acceptance criteria, client and builder may disagree on when the deliverable is done."
+        )
+
+    parts: list[str] = []
+    if req.ambiguity_reason:
+        parts.append(req.ambiguity_reason.rstrip("."))
+    else:
+        parts.append(f"Multiple interpretations exist for '{req.title}'")
+    if blocked:
+        parts.append(
+            f"Leaving this unresolved also stalls {len(blocked)} dependent decision(s) ({', '.join(blocked[:2])})"
+        )
+    if is_conflicted:
+        parts.append("Directly tied to a conflicting expectation that could cause rework if built as-is")
+    return ". ".join(parts) + "."
+
+
 def _build_risk_radar_and_questions(
     requirements: list[RequirementItem],
     conflicts: list[ConflictItem],
@@ -249,52 +296,100 @@ def _build_risk_radar_and_questions(
 
     risks: list[RiskRadarItem] = []
     for r in requirements:
-        if r.classification == "Confirmed" and r.id not in conflict_req_ids:
+        is_conflicted = r.id in conflict_req_ids or bool(r.conflict_with)
+        if r.classification == "Confirmed" and not is_conflicted:
             continue
 
-        base = 40
+        factors: list[RiskScoreFactor] = []
+
+        # Criterion 1: Uncertainty / Gap Type (max 38)
         if r.classification == "Missing":
-            base += 18
+            status_pts = 38
+            factors.append(
+                RiskScoreFactor(
+                    label="Missing Decision",
+                    points=status_pts,
+                    detail="Completely omitted from the request; team has zero baseline.",
+                )
+            )
         elif r.classification == "Unclear":
-            base += 14
-
-        if r.impact_level == "High":
-            base += 20
-        elif r.impact_level == "Medium":
-            base += 10
-
-        blocked = dependents.get(r.id, [])
-        dep_bonus = min(len(blocked) * 8, 20)
-        conflict_bonus = 14 if (r.id in conflict_req_ids or r.conflict_with) else 0
-        score = min(99, max(25, base + dep_bonus + conflict_bonus))
-        severity = _severity_from_score(score)
-
-        reasons: list[str] = []
-        if r.classification == "Missing":
-            reasons.append("Unaddressed in the initial request")
+            status_pts = 34
+            factors.append(
+                RiskScoreFactor(
+                    label="Ambiguous Wording",
+                    points=status_pts,
+                    detail="Stated in request but open to multiple incompatible meanings.",
+                )
+            )
         else:
-            reasons.append("Ambiguous wording leaves multiple scope paths")
-        if r.impact_level == "High":
-            reasons.append("high impact on architecture, cost, or delivery")
-        if blocked:
-            reasons.append(f"blocks or shapes {len(blocked)} downstream item(s)")
-        if r.id in conflict_req_ids or r.conflict_with:
-            reasons.append("involved in a potential scope/timeline conflict")
+            status_pts = 20
+            factors.append(
+                RiskScoreFactor(
+                    label="Conflicted Requirement",
+                    points=status_pts,
+                    detail="Stated item conflicts with another timeline or scope constraint.",
+                )
+            )
 
-        rationale = (
-            f"Prioritized as {severity} ({score}/100): " + "; ".join(reasons) + "."
+        # Criterion 2: Project Impact Level (max 32)
+        if r.impact_level == "High":
+            impact_pts = 32
+        elif r.impact_level == "Medium":
+            impact_pts = 18
+        else:
+            impact_pts = 8
+        factors.append(
+            RiskScoreFactor(
+                label=f"{r.impact_level} Scope/Delivery Impact",
+                points=impact_pts,
+                detail=f"Affects {_impact_area_for_category(r.category).lower()} effort or architecture.",
+            )
         )
+
+        # Criterion 3: Downstream Dependency Weight (max 16)
+        blocked = dependents.get(r.id, [])
+        dep_pts = min(len(blocked) * 8, 16)
+        if dep_pts > 0:
+            factors.append(
+                RiskScoreFactor(
+                    label="Downstream Dependencies",
+                    points=dep_pts,
+                    detail=f"Shapes {len(blocked)} downstream item(s): {', '.join(blocked[:2])}.",
+                )
+            )
+
+        # Criterion 4: Conflict Exposure (max 14)
+        conflict_pts = 14 if is_conflicted else 0
+        if conflict_pts > 0:
+            factors.append(
+                RiskScoreFactor(
+                    label="Active Conflict Exposure",
+                    points=conflict_pts,
+                    detail="Involved in a detected scope, budget, or timeline contradiction.",
+                )
+            )
+
+        score = min(99, max(20, sum(f.points for f in factors)))
+        severity = _severity_from_score(score)
+        consequence = _consequence_for_req(r, blocked, is_conflicted)
+
+        breakdown_str = " + ".join(f"{f.label} ({f.points})" for f in factors)
+        rationale = f"{severity} ({score}/100) = {breakdown_str}."
 
         risks.append(
             RiskRadarItem(
                 id=f"risk-{r.id}",
                 requirement_id=r.id,
                 title=r.title,
+                classification=r.classification,
+                source_quote=r.source_quote if r.quote_verified else None,
                 risk_score=score,
                 severity=severity,
                 impact_area=_impact_area_for_category(r.category),
+                consequence=consequence,
                 dependency_count=len(blocked),
                 blocked_items=blocked,
+                score_factors=factors,
                 rationale=rationale,
             )
         )
@@ -312,11 +407,9 @@ def _build_risk_radar_and_questions(
         else:
             q_text = _default_question_for_req(req)
 
-        why_text = (
+        why_text = risk.consequence or (
             req.ambiguity_reason
-            or (
-                f"Clarifies {risk.impact_area.lower()} before committing to a timeline or build plan."
-            )
+            or f"Clarifies {risk.impact_area.lower()} before committing to a timeline or build plan."
         )
         questions.append(
             ClarificationQuestion(

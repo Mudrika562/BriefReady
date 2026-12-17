@@ -1,4 +1,4 @@
-import { Check, FlaskConical, HelpCircle, Quote, ShieldAlert } from 'lucide-react';
+import { Check, FlaskConical, HelpCircle, Quote, RotateCcw, ShieldAlert } from 'lucide-react';
 import type { InterpretationLabItem, RequirementItem } from '../types';
 
 interface InterpretationLabViewProps {
@@ -11,7 +11,29 @@ interface InterpretationLabViewProps {
     confirmedLabel: string
   ) => void;
   onMarkAwaitingConfirmation: (reqId: string) => void;
+  onResetInterpretation: (reqId: string) => void;
   onHighlightQuote: (quote: string | null) => void;
+}
+
+function renderHighlightedSourceQuote(sourceQuote: string, phrase: string) {
+  const lowerQuote = sourceQuote.toLowerCase();
+  const lowerPhrase = phrase.toLowerCase();
+  const idx = lowerQuote.indexOf(lowerPhrase);
+  if (idx === -1 || !phrase.trim()) {
+    return <span className="italic">"{sourceQuote}"</span>;
+  }
+  const before = sourceQuote.slice(0, idx);
+  const match = sourceQuote.slice(idx, idx + phrase.length);
+  const after = sourceQuote.slice(idx + phrase.length);
+  return (
+    <span className="italic">
+      "{before}
+      <mark className="rounded bg-amber-200/80 px-1 font-semibold not-italic text-ink">
+        {match}
+      </mark>
+      {after}"
+    </span>
+  );
 }
 
 export function InterpretationLabView({
@@ -20,6 +42,7 @@ export function InterpretationLabView({
   focusedReqId,
   onSelectInterpretation,
   onMarkAwaitingConfirmation,
+  onResetInterpretation,
   onHighlightQuote,
 }: InterpretationLabViewProps) {
   const reqMap = new Map(requirements.map((r) => [r.id, r]));
@@ -32,7 +55,7 @@ export function InterpretationLabView({
           No Ambiguous Phrases Flagged for Interpretation Lab
         </h2>
         <p className="mt-1 text-sm text-mutedInk">
-          All extracted items were clear or missing outright. Check the Analysis or Clarification Questions tabs.
+          No subjective or multi-interpretation phrases were triggered in this text. Check the Analysis & Risk Radar or Client Questions tabs for missing project decisions.
         </p>
       </div>
     );
@@ -46,8 +69,8 @@ export function InterpretationLabView({
         <div className="text-xs leading-relaxed text-amber-950">
           <span className="font-semibold">Interpretation Lab Safeguard:</span> Every interpretation below is
           an <span className="font-semibold underline">unconfirmed possibility</span>, never an approved
-          requirement. Compare how each meaning affects scope and effort, ask the client, and mark an option
-          confirmed only after the client agrees.
+          requirement. Compare how each option changes the deliverable and effort, confirm with the client,
+          and lock in a choice only after explicit client agreement.
         </div>
       </div>
 
@@ -84,35 +107,62 @@ export function InterpretationLabView({
                       Awaiting client confirmation
                     </span>
                   )}
+                  {!isConfirmed && !isAwaiting && (
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                      Requires Client Confirmation
+                    </span>
+                  )}
                 </div>
 
                 {lab.source_quote && (
-                  <p className="flex items-center gap-1.5 text-xs text-mutedInk">
-                    <Quote className="h-3.5 w-3.5 text-olive" />
-                    <span className="italic">Source: "{lab.source_quote}"</span>
+                  <p className="flex items-start gap-1.5 text-xs text-mutedInk">
+                    <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-olive" />
+                    <span>
+                      Original wording:{' '}
+                      {renderHighlightedSourceQuote(lab.source_quote, lab.ambiguous_phrase)}
+                    </span>
                   </p>
                 )}
 
                 <p className="text-xs text-mutedInk">
-                  <span className="font-semibold text-ink">Why it matters:</span> {lab.why_it_matters}
+                  <span className="font-semibold text-ink">Why it is ambiguous & matters:</span>{' '}
+                  {lab.why_it_matters}
                 </p>
+
+                {lab.deliverable_difference && (
+                  <div className="rounded-xl border border-stoneBorder bg-canvas px-3 py-2 text-xs text-ink">
+                    <span className="font-semibold text-olive-dark">How choices change the deliverable:</span>{' '}
+                    {lab.deliverable_difference}
+                  </div>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => onMarkAwaitingConfirmation(lab.requirement_id)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                  isAwaiting
-                    ? 'border-amber-400 bg-amber-100 text-amber-900'
-                    : 'border-stoneBorder bg-canvas text-ink hover:bg-amber-50'
-                }`}
-              >
-                <HelpCircle className="h-3.5 w-3.5" />
-                {isAwaiting ? 'Marked Awaiting Confirmation' : 'Flag: Ask Client First'}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => onMarkAwaitingConfirmation(lab.requirement_id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    isAwaiting
+                      ? 'border-amber-400 bg-amber-100 text-amber-900'
+                      : 'border-stoneBorder bg-canvas text-ink hover:bg-amber-50'
+                  }`}
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  {isAwaiting ? 'Marked Awaiting Confirmation' : 'Flag: Ask Client First'}
+                </button>
+                {(isConfirmed || isAwaiting) && (
+                  <button
+                    type="button"
+                    onClick={() => onResetInterpretation(lab.requirement_id)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-stoneBorder bg-surface px-2.5 py-1.5 text-xs font-medium text-mutedInk hover:bg-canvas hover:text-ink"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Reset
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Plausible Interpretations Grid */}
+            {/* Plausible Interpretations Comparison Grid */}
             <div className="mt-4 grid gap-4 md:grid-cols-2">
               {lab.options.map((opt) => {
                 const selected = lab.selected_option_id === opt.id && isConfirmed;
@@ -144,8 +194,10 @@ export function InterpretationLabView({
 
                       <div className="space-y-1.5 rounded-xl border border-stoneBorder/80 bg-surface p-3 text-xs">
                         <div>
-                          <span className="font-semibold text-ink">Scope Impact: </span>
-                          <span className="text-mutedInk">{opt.scope_impact}</span>
+                          <span className="font-semibold text-ink">Expected Deliverable Impact: </span>
+                          <span className="text-mutedInk">
+                            {opt.deliverable_delta || opt.scope_impact}
+                          </span>
                         </div>
                         <div>
                           <span className="font-semibold text-ink">Effort / Timeline: </span>
@@ -181,7 +233,7 @@ export function InterpretationLabView({
                     >
                       <Check className="h-3.5 w-3.5" />
                       {selected
-                        ? 'Confirmed by Client (Click to Keep)'
+                        ? 'Confirmed by Client'
                         : 'Client Confirmed This Meaning'}
                     </button>
                   </div>

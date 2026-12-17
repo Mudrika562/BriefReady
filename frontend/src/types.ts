@@ -51,6 +51,7 @@ export interface InterpretationOption {
   label: string;
   meaning: string;
   scope_impact: string;
+  deliverable_delta?: string;
   timeline_effort: string;
   assumptions: string[];
   is_confirmed: false;
@@ -62,20 +63,31 @@ export interface InterpretationLabItem {
   source_quote: string | null;
   quote_verified: boolean;
   why_it_matters: string;
+  deliverable_difference?: string;
   options: InterpretationOption[];
   clarification_question: string;
   selected_option_id: string | null;
+}
+
+export interface RiskScoreFactor {
+  label: string;
+  points: number;
+  detail: string;
 }
 
 export interface RiskRadarItem {
   id: string;
   requirement_id: string;
   title: string;
+  classification?: ClassificationType;
+  source_quote?: string | null;
   risk_score: number;
   severity: SeverityLevel;
   impact_area: string;
+  consequence?: string;
   dependency_count: number;
   blocked_items: string[];
+  score_factors?: RiskScoreFactor[];
   rationale: string;
 }
 
@@ -113,6 +125,9 @@ export interface AnalyzeResponse {
   analysis_id: string;
   mode: 'demo' | 'gemini' | 'openai';
   model_used: string;
+  fallback_triggered?: boolean;
+  fallback_reason?: string | null;
+  low_signal_warning?: string | null;
   original_text: string;
   project_title_suggestion: string;
   summary_stats: SummaryStats;
@@ -147,6 +162,8 @@ export interface BriefResponse {
 }
 
 export type ScopeChangeStatus = 'Added' | 'Modified' | 'Conflict' | 'Existing';
+export type BaselineMatchStatus = 'Confirmed' | 'To be confirmed' | 'Not in baseline';
+export type ScopeReviewDecision = 'Pending Review' | 'Keep Separate (Phase 2)' | 'Accept Manually' | 'Push Back';
 
 export interface ScopeChangeItem {
   id: string;
@@ -155,15 +172,22 @@ export interface ScopeChangeItem {
   source_quote: string | null;
   quote_verified: boolean;
   related_baseline_title: string | null;
+  baseline_evidence?: string | null;
+  baseline_status?: BaselineMatchStatus;
   explanation: string;
+  impact_summary?: string;
   recommended_action: string;
+  auto_approved: false;
 }
 
 export interface ScopeCompareResponse {
   mode: 'demo' | 'gemini' | 'openai';
+  fallback_triggered?: boolean;
+  fallback_reason?: string | null;
   follow_up_message: string;
   changes: ScopeChangeItem[];
   summary: Record<string, number>;
+  safeguard_notice?: string;
 }
 
 export interface SampleRequestItem {

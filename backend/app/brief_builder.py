@@ -4,6 +4,7 @@ import re
 from typing import Optional
 
 from app.schemas import (
+    BaselineMatchStatus,
     BriefGenerateRequest,
     BriefResponse,
     ChecklistItem,
@@ -184,53 +185,159 @@ def _render_markdown_brief(
     return "\n".join(lines)
 
 
+def _baseline_evidence_for_req(req: RequirementItem) -> tuple[BaselineMatchStatus, str]:
+    status: BaselineMatchStatus = (
+        "Confirmed" if req.resolution_status == "confirmed_by_client" else "To be confirmed"
+    )
+    detail = req.user_edited_text or req.confirmed_meaning or req.description
+    if req.source_quote:
+        return status, f"{req.title} ({status}): \"{req.source_quote}\""
+    return status, f"{req.title} ({status}): {detail}"
+
+
 def compare_scope_deterministic(
     payload: ScopeCompareRequest,
+    fallback_reason: Optional[str] = None,
 ) -> ScopeCompareResponse:
     """
     Deterministic Scope Guard comparison between an existing baseline and a follow-up message.
-    Verifies every extracted quote against `payload.follow_up_message`.
+    Verifies every extracted quote against `payload.follow_up_message`, links evidence from
+    both the follow-up message and the agreed brief/baseline, and never auto-approves changes.
     """
     msg = payload.follow_up_message.strip()
-    clauses = [
+    raw_clauses = [
         c.strip()
-        for c in re.split(r"(?<=[.!?])\s+|\n+|;\s*|,\s+(?=(?:and|also|plus|role-based|we|our|with)\b)", msg, flags=re.IGNORECASE)
+        for c in re.split(
+            r"(?<=[.!?])\s+|\n+|;\s*|,\s+(?=(?:and|also|plus|role-based|we|our|with|but|instead|keep)\b)",
+            msg,
+            flags=re.IGNORECASE,
+        )
         if c.strip()
     ]
-    if not clauses:
-        clauses = [msg]
+    if not raw_clauses:
+        raw_clauses = [msg]
 
-    baseline_titles = [
-        (r.id, r.title, f"{r.title} {r.description}".lower())
+    # Deduplicate identical clauses
+    clauses: list[str] = []
+    seen_c: set[str] = set()
+    for c in raw_clauses:
+        k = re.sub(r"\s+", " ", c).strip().lower()
+        if k and k not in seen_c:
+            seen_c.add(k)
+            clauses.append(c)
+
+    baseline_entries: list[tuple[RequirementItem, str]] = [
+        (
+            r,
+            f"{r.title} {r.description} {r.source_quote or ''} {r.confirmed_meaning or ''} {r.user_edited_text or ''}".lower(),
+        )
         for r in payload.baseline_requirements
+        if r.resolution_status != "not_applicable"
     ]
 
     changes: list[ScopeChangeItem] = []
     for idx, clause in enumerate(clauses, start=1):
         lower = clause.lower()
         verified, recovered = verify_source_quote(msg, clause)
+        matched_req, overlap_count = _find_best_baseline_match(lower, baseline_entries)
 
-        # Check explicit removal / cancellation or deadline conflict
-        if any(w in lower for w in ["forget", "drop", "remove", "cancel", "skip", "won't have"]):
-            related = _find_best_baseline_match(lower, baseline_titles)
+        if matched_req is not None:
+            b_status, b_evidence = _baseline_evidence_for_req(matched_req)
+        else:
+            b_status, b_evidence = "Not in baseline", None
+
+        # 1. Explicit removal / cancellation / contradiction
+        if re.search(r"\b(forget|drop|remove|cancel|skip|won't have|no longer|instead of)\b", lower):
             changes.append(
                 ScopeChangeItem(
                     id=f"sc-{idx}",
-                    title=f"Removal / Change: {_short(clause)}",
-                    status="Conflict" if related else "Modified",
+                    title=f"Removal / Contradiction: {_short(clause)}",
+                    status="Conflict" if matched_req else "Modified",
                     source_quote=recovered,
                     quote_verified=verified,
-                    related_baseline_title=related,
-                    explanation="Follow-up message removes or contradicts an earlier scope item.",
-                    recommended_action="Confirm removal in the brief and mark the baseline item Not Applicable.",
+                    related_baseline_title=matched_req.title if matched_req else None,
+                    baseline_evidence=b_evidence or "No direct match in baseline; alters prior expectation.",
+                    baseline_status=b_status,
+                    explanation=(
+                        f"Follow-up message drops or contradicts baseline item '{matched_req.title}'."
+                        if matched_req
+                        else "Follow-up message withdraws or replaces a previously expected item."
+                    ),
+                    impact_summary="Reduces or alters agreed deliverables; requires brief revision before work continues.",
+                    recommended_action="Confirm removal with the client and mark the baseline item Not Applicable.",
+                    auto_approved=False,
                 )
             )
             continue
 
-        # Check explicit addition phrases first unless a deadline/removal is present
-        is_deadline = bool(re.search(r"\b(friday|monday|tuesday|wednesday|thursday|saturday|sunday|tomorrow|weeks?|dates?|deadline|earlier)\b", lower))
-        if any(w in lower for w in ["also need", "we also", "add ", "plus "]) and not is_deadline:
-            related = _find_best_baseline_match(lower, baseline_titles)
+        # 2. Deadline / accelerated timeline shift
+        is_deadline = bool(
+            re.search(
+                r"\b(friday|monday|tuesday|wednesday|thursday|saturday|sunday|tomorrow|weeks?|dates?|deadline|earlier|sooner|by next)\b",
+                lower,
+            )
+        )
+        if is_deadline:
+            timeline_req = matched_req or next(
+                (r for r, _ in baseline_entries if r.category == "timeline"),
+                None,
+            )
+            if timeline_req:
+                t_status, t_evidence = _baseline_evidence_for_req(timeline_req)
+            else:
+                t_status, t_evidence = "Not in baseline", "No concrete calendar deadline was confirmed in the baseline."
+            changes.append(
+                ScopeChangeItem(
+                    id=f"sc-{idx}",
+                    title=f"Timeline Conflict / Shift: {_short(clause)}",
+                    status="Conflict",
+                    source_quote=recovered,
+                    quote_verified=verified,
+                    related_baseline_title=timeline_req.title if timeline_req else "Timeline & Launch Target",
+                    baseline_evidence=t_evidence,
+                    baseline_status=t_status,
+                    explanation="Introduces a fixed or tighter delivery deadline against the current baseline scope.",
+                    impact_summary="Compresses schedule; may conflict with existing feature scope unless phased.",
+                    recommended_action="Validate feasibility against confirmed scope and propose phased delivery if needed.",
+                    auto_approved=False,
+                )
+            )
+            continue
+
+        # 3. Platform / technical stack switch or explicit modification
+        is_modification = bool(re.search(r"\b(instead|switch|move to|change to|replace|early|ready tomorrow|updated)\b", lower))
+        if is_modification:
+            changes.append(
+                ScopeChangeItem(
+                    id=f"sc-{idx}",
+                    title=f"Scope Modification: {_short(clause)}",
+                    status="Modified",
+                    source_quote=recovered,
+                    quote_verified=verified,
+                    related_baseline_title=matched_req.title if matched_req else None,
+                    baseline_evidence=b_evidence or "Modifies an earlier delivery or responsibility assumption.",
+                    baseline_status=b_status,
+                    explanation=(
+                        f"Updates timing, ownership, or approach for '{matched_req.title}'."
+                        if matched_req
+                        else "Modifies a project constraint or responsibility compared to the original brief."
+                    ),
+                    impact_summary="Changes assumptions or sequencing in the agreed brief.",
+                    recommended_action="Review dependency impact and update the editable brief manually if accepted.",
+                    auto_approved=False,
+                )
+            )
+            continue
+
+        # 4. Explicit new feature addition cues (even if touching an existing module like client portal)
+        has_addition_cue = bool(
+            re.search(
+                r"\b(also need|we also|also want|add |adding |plus |new |stripe|billing|subscription|role-based|"
+                r"whatsapp|apple health|google fit|live tracking|same-day|pdf progress)\b",
+                lower,
+            )
+        )
+        if has_addition_cue:
             changes.append(
                 ScopeChangeItem(
                     id=f"sc-{idx}",
@@ -238,60 +345,58 @@ def compare_scope_deterministic(
                     status="Added",
                     source_quote=recovered,
                     quote_verified=verified,
-                    related_baseline_title=related,
-                    explanation="Introduces new functionality or deliverables not confirmed in the original brief.",
-                    recommended_action="Estimate additional effort and confirm whether this belongs in v1 or Phase 2.",
-                )
-            )
-            continue
-
-        # Check deadline / modification words
-        if is_deadline or any(w in lower for w in ["instead", "change to", "replace"]):
-            related = _find_best_baseline_match(lower, baseline_titles)
-            changes.append(
-                ScopeChangeItem(
-                    id=f"sc-{idx}",
-                    title=f"Timeline / Scope Update: {_short(clause)}",
-                    status="Conflict" if is_deadline else "Modified",
-                    source_quote=recovered,
-                    quote_verified=verified,
-                    related_baseline_title=related or ("Timeline & Launch Target" if is_deadline else None),
-                    explanation=(
-                        "Introduces a tighter or altered delivery expectation compared to the baseline."
-                        if is_deadline
-                        else "Modifies an existing requirement or responsibility."
+                    related_baseline_title=matched_req.title if matched_req else None,
+                    baseline_evidence=(
+                        b_evidence
+                        if matched_req
+                        else "Not present in the initial agreed brief or confirmed deliverables."
                     ),
-                    recommended_action="Review delivery impact before accepting the updated constraint.",
+                    baseline_status=b_status,
+                    explanation=(
+                        f"Adds new capability beyond what was confirmed in '{matched_req.title}'."
+                        if matched_req
+                        else "Introduces new functionality or deliverables not included in the baseline brief."
+                    ),
+                    impact_summary="Increases engineering, testing, and integration effort outside baseline scope.",
+                    recommended_action="Estimate additional effort and confirm whether this is a Phase-1 change order or Phase-2 item.",
+                    auto_approved=False,
                 )
             )
             continue
 
-        # Check overlap with baseline vs new addition
-        related = _find_best_baseline_match(lower, baseline_titles)
-        if related and not any(w in lower for w in ["also", "add", "plus", "new", "stripe", "billing", "role-based", "whatsapp", "sync", "pdf"]):
+        # 5. Overlap with existing baseline without modification or new additions
+        if matched_req is not None and overlap_count >= 1:
             changes.append(
                 ScopeChangeItem(
                     id=f"sc-{idx}",
-                    title=f"Matches Baseline: {_short(clause)}",
+                    title=f"Covered by Baseline: {_short(clause)}",
                     status="Existing",
                     source_quote=recovered,
                     quote_verified=verified,
-                    related_baseline_title=related,
-                    explanation="Aligns with a requirement already captured in the baseline brief.",
-                    recommended_action="No scope change required; keep existing baseline item.",
+                    related_baseline_title=matched_req.title,
+                    baseline_evidence=b_evidence,
+                    baseline_status=b_status,
+                    explanation=f"Aligns with '{matched_req.title}', which is already tracked in the baseline brief.",
+                    impact_summary="No new scope added; covered under existing baseline.",
+                    recommended_action="Keep existing baseline item; no scope change required.",
+                    auto_approved=False,
                 )
             )
         else:
             changes.append(
                 ScopeChangeItem(
                     id=f"sc-{idx}",
-                    title=f"New Scope Addition: {_short(clause)}",
+                    title=f"Unmatched New Request: {_short(clause)}",
                     status="Added",
                     source_quote=recovered,
                     quote_verified=verified,
-                    related_baseline_title=related,
-                    explanation="Introduces new functionality or deliverables not confirmed in the original brief.",
-                    recommended_action="Estimate additional effort and confirm whether this belongs in v1 or Phase 2.",
+                    related_baseline_title=None,
+                    baseline_evidence="Not found in the agreed brief or baseline requirements.",
+                    baseline_status="Not in baseline",
+                    explanation="Introduces a requirement not traceable to any confirmed item in the baseline brief.",
+                    impact_summary="Potential unestimated scope addition.",
+                    recommended_action="Clarify priority and approve/defer before adding to active deliverables.",
+                    auto_approved=False,
                 )
             )
 
@@ -304,6 +409,8 @@ def compare_scope_deterministic(
 
     return ScopeCompareResponse(
         mode="demo",
+        fallback_triggered=bool(fallback_reason),
+        fallback_reason=fallback_reason,
         follow_up_message=msg,
         changes=changes,
         summary=summary,
@@ -311,20 +418,23 @@ def compare_scope_deterministic(
 
 
 def _find_best_baseline_match(
-    clause_lower: str, baseline_titles: list[tuple[str, str, str]]
-) -> Optional[str]:
-    stop = {"with", "that", "this", "from", "have", "need", "want", "also", "will", "into", "your", "their", "for", "and", "the"}
-    tokens = {
-        w for w in re.findall(r"[a-z]{4,}", clause_lower) if w not in stop
+    clause_lower: str, baseline_entries: list[tuple[RequirementItem, str]]
+) -> tuple[Optional[RequirementItem], int]:
+    stop = {
+        "with", "that", "this", "from", "have", "need", "want", "also", "will",
+        "into", "your", "their", "for", "and", "the", "keep", "make", "sure", "just",
     }
-    best_title = None
+    tokens = {
+        w for w in re.findall(r"[a-z]{3,}", clause_lower) if w not in stop
+    }
+    best_req: Optional[RequirementItem] = None
     best_overlap = 0
-    for _, title, blob in baseline_titles:
+    for req, blob in baseline_entries:
         overlap = sum(1 for t in tokens if t in blob)
         if overlap > best_overlap:
             best_overlap = overlap
-            best_title = title
-    return best_title if best_overlap >= 1 else None
+            best_req = req
+    return (best_req, best_overlap) if best_overlap >= 1 else (None, 0)
 
 
 def _short(text: str) -> str:

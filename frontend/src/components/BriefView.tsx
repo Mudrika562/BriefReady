@@ -5,11 +5,14 @@ import {
   Copy,
   Download,
   FileCheck2,
+  GitCompare,
   Printer,
+  Quote,
   RefreshCw,
   Square,
 } from 'lucide-react';
 import type { BriefResponse } from '../types';
+import { copyTextSafely } from '../utils/clipboard';
 
 interface BriefViewProps {
   brief: BriefResponse | null;
@@ -25,6 +28,7 @@ interface BriefViewProps {
     customNotes?: string;
   }) => void;
   onRegenerate: () => void;
+  onOpenScopeGuard: () => void;
 }
 
 export function BriefView({
@@ -36,14 +40,21 @@ export function BriefView({
   loading,
   onChangeMeta,
   onRegenerate,
+  onOpenScopeGuard,
 }: BriefViewProps) {
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   const handleCopyMarkdown = async () => {
     if (!brief) return;
-    await navigator.clipboard.writeText(brief.markdown_export);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopyError(null);
+    const ok = await copyTextSafely(brief.markdown_export);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } else {
+      setCopyError('Clipboard access was blocked. Use Download .md instead.');
+    }
   };
 
   const handleDownloadMarkdown = () => {
@@ -56,6 +67,17 @@ export function BriefView({
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const confirmedCount = brief
+    ? brief.confirmed_deliverables.filter((d) => d.status === 'Confirmed').length +
+      brief.constraints_and_timeline.length +
+      brief.responsibilities.length
+    : 0;
+  const openCount = brief ? brief.to_be_confirmed.length : 0;
+  const readinessPct =
+    confirmedCount + openCount > 0
+      ? Math.round((confirmedCount / (confirmedCount + openCount)) * 100)
+      : 0;
 
   return (
     <div className="space-y-6">
@@ -103,8 +125,21 @@ export function BriefView({
             >
               <Printer className="h-3.5 w-3.5" /> Print
             </button>
+            <button
+              type="button"
+              onClick={onOpenScopeGuard}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-olive-light px-3 py-2 text-xs font-semibold text-olive-dark hover:bg-olive/20"
+            >
+              <GitCompare className="h-3.5 w-3.5" /> Protect Scope →
+            </button>
           </div>
         </div>
+
+        {copyError && (
+          <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            {copyError}
+          </div>
+        )}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <div>
@@ -151,7 +186,7 @@ export function BriefView({
       </div>
 
       {/* Rendered Brief Document */}
-      {brief && (
+      {brief ? (
         <article className="rounded-2xl border border-stoneBorder bg-surface p-6 shadow-sm sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stoneBorder pb-5">
             <div>
@@ -160,16 +195,25 @@ export function BriefView({
               </div>
               <h1 className="mt-1 font-serif text-3xl text-ink">{brief.project_title}</h1>
               <p className="mt-1 text-xs text-mutedInk">
-                Client: <span className="font-semibold text-ink">{clientName}</span> · Prepared by:{' '}
-                <span className="font-semibold text-ink">{preparedBy}</span>
+                Client: <span className="font-semibold text-ink">{clientName || 'Client'}</span> · Prepared by:{' '}
+                <span className="font-semibold text-ink">{preparedBy || 'Team Cipher'}</span>
               </p>
             </div>
-            <div className="rounded-xl border border-stoneBorder bg-canvas px-3 py-2 text-right text-xs">
+            <div className="min-w-[170px] rounded-xl border border-stoneBorder bg-canvas px-3.5 py-2.5 text-right text-xs">
               <div className="font-semibold text-ink">
-                {brief.confirmed_deliverables.filter((d) => d.status === 'Confirmed').length} Confirmed
+                Brief Readiness: {readinessPct}%
               </div>
-              <div className="text-amber-700">
-                {brief.to_be_confirmed.length} To be confirmed
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-stoneBorder">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all"
+                  style={{ width: `${readinessPct}%` }}
+                />
+              </div>
+              <div className="mt-1.5 flex justify-between gap-2 text-[11px]">
+                <span className="text-emerald-700">
+                  {brief.confirmed_deliverables.filter((d) => d.status === 'Confirmed').length} Confirmed
+                </span>
+                <span className="text-amber-700">{brief.to_be_confirmed.length} To be confirmed</span>
               </div>
             </div>
           </div>
@@ -203,42 +247,53 @@ export function BriefView({
               <h3 className="text-sm font-semibold uppercase tracking-wide text-ink">
                 2. Deliverables Checklist
               </h3>
-              <div className="mt-2.5 space-y-2">
-                {brief.confirmed_deliverables.map((item) => {
-                  const ok = item.status === 'Confirmed';
-                  return (
-                    <div
-                      key={item.id}
-                      className={`flex items-start gap-3 rounded-xl border p-3 text-xs ${
-                        ok
-                          ? 'border-stoneBorder bg-canvas/50'
-                          : 'border-amber-200 bg-amber-50/40'
-                      }`}
-                    >
-                      {ok ? (
-                        <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-                      ) : (
-                        <Square className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                      )}
-                      <div className="flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-ink">{item.title}</span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              ok
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {item.status}
-                          </span>
+              {brief.confirmed_deliverables.length > 0 ? (
+                <div className="mt-2.5 space-y-2">
+                  {brief.confirmed_deliverables.map((item) => {
+                    const ok = item.status === 'Confirmed';
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex items-start gap-3 rounded-xl border p-3 text-xs ${
+                          ok
+                            ? 'border-stoneBorder bg-canvas/50'
+                            : 'border-amber-200 bg-amber-50/40'
+                        }`}
+                      >
+                        {ok ? (
+                          <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                        ) : (
+                          <Square className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                        )}
+                        <div className="flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-ink">{item.title}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                ok
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-mutedInk">{item.detail}</p>
+                          {item.source_quote && (
+                            <p className="mt-1 flex items-center gap-1 text-[11px] italic text-olive-dark">
+                              <Quote className="h-3 w-3 shrink-0" /> "{item.source_quote}"
+                            </p>
+                          )}
                         </div>
-                        <p className="mt-1 text-mutedInk">{item.detail}</p>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="mt-2 rounded-xl border border-dashed border-stoneBorder bg-canvas p-3 text-xs italic text-mutedInk">
+                  No concrete deliverables extracted yet — mark confirmed items in Analysis or Interpretation Lab.
+                </p>
+              )}
             </section>
 
             {/* Constraints & Responsibilities */}
@@ -301,10 +356,25 @@ export function BriefView({
               )}
             </section>
 
+            {brief.not_applicable_items.length > 0 && (
+              <section>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-mutedInk">
+                  6. Excluded / Not Applicable
+                </h3>
+                <ul className="mt-2 space-y-1.5 text-xs text-mutedInk">
+                  {brief.not_applicable_items.map((na, idx) => (
+                    <li key={idx} className="rounded-lg bg-canvas px-3 py-2 line-through">
+                      {na}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {brief.custom_notes && (
               <section>
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-ink">
-                  6. Additional Notes
+                  Additional Notes
                 </h3>
                 <p className="mt-2 whitespace-pre-wrap rounded-xl bg-canvas p-3.5 text-xs text-ink">
                   {brief.custom_notes}
@@ -313,6 +383,10 @@ export function BriefView({
             )}
           </div>
         </article>
+      ) : (
+        <div className="rounded-2xl border border-stoneBorder bg-surface p-8 text-center text-sm text-mutedInk">
+          Click <strong>Sync Brief</strong> above to compile the latest project brief.
+        </div>
       )}
     </div>
   );

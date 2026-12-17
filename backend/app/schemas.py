@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 ClassificationType = Literal["Confirmed", "Unclear", "Missing"]
@@ -57,6 +57,7 @@ class InterpretationOption(BaseModel):
     label: str
     meaning: str
     scope_impact: str
+    deliverable_delta: str = ""
     timeline_effort: str
     assumptions: list[str] = Field(default_factory=list)
     # Responsible AI guardrail: AI-generated options are always unconfirmed possibilities.
@@ -69,20 +70,31 @@ class InterpretationLabItem(BaseModel):
     source_quote: Optional[str] = None
     quote_verified: bool = False
     why_it_matters: str
+    deliverable_difference: str = ""
     options: list[InterpretationOption] = Field(default_factory=list)
     clarification_question: str
     selected_option_id: Optional[str] = None
+
+
+class RiskScoreFactor(BaseModel):
+    label: str
+    points: int
+    detail: str
 
 
 class RiskRadarItem(BaseModel):
     id: str
     requirement_id: str
     title: str
+    classification: ClassificationType = "Unclear"
+    source_quote: Optional[str] = None
     risk_score: int = Field(ge=1, le=100)
     severity: SeverityLevel
     impact_area: str
+    consequence: str = ""
     dependency_count: int = 0
     blocked_items: list[str] = Field(default_factory=list)
+    score_factors: list[RiskScoreFactor] = Field(default_factory=list)
     rationale: str
 
 
@@ -121,11 +133,26 @@ class AnalyzeRequest(BaseModel):
     use_demo: bool = False
     sample_id: Optional[str] = None
 
+    @field_validator("request_text")
+    @classmethod
+    def validate_non_whitespace_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if len(stripped) < 15:
+            raise ValueError(
+                "Please enter at least 15 non-whitespace characters describing the client request."
+            )
+        if len(stripped) > 15000:
+            raise ValueError("Client request must be 15,000 characters or fewer.")
+        return stripped
+
 
 class AnalyzeResponse(BaseModel):
     analysis_id: str
     mode: Literal["demo", "gemini", "openai"]
     model_used: str
+    fallback_triggered: bool = False
+    fallback_reason: Optional[str] = None
+    low_signal_warning: Optional[str] = None
     original_text: str
     project_title_suggestion: str
     summary_stats: SummaryStats
@@ -146,6 +173,14 @@ class BriefGenerateRequest(BaseModel):
     requirements: list[RequirementItem]
     interpretation_lab: list[InterpretationLabItem] = Field(default_factory=list)
     custom_notes: str = ""
+
+    @field_validator("project_title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Project title cannot be empty.")
+        return stripped
 
 
 class ChecklistItem(BaseModel):
@@ -172,10 +207,22 @@ class BriefResponse(BaseModel):
 class ScopeCompareRequest(BaseModel):
     baseline_requirements: list[RequirementItem]
     follow_up_message: str = Field(..., min_length=10, max_length=10000)
+    agreed_brief_summary: list[str] = Field(default_factory=list)
     use_demo: bool = False
+
+    @field_validator("follow_up_message")
+    @classmethod
+    def validate_follow_up(cls, value: str) -> str:
+        stripped = value.strip()
+        if len(stripped) < 10:
+            raise ValueError(
+                "Please enter at least 10 non-whitespace characters for the follow-up message."
+            )
+        return stripped
 
 
 ScopeChangeStatus = Literal["Added", "Modified", "Conflict", "Existing"]
+BaselineMatchStatus = Literal["Confirmed", "To be confirmed", "Not in baseline"]
 
 
 class ScopeChangeItem(BaseModel):
@@ -185,15 +232,25 @@ class ScopeChangeItem(BaseModel):
     source_quote: Optional[str] = None
     quote_verified: bool = False
     related_baseline_title: Optional[str] = None
+    baseline_evidence: Optional[str] = None
+    baseline_status: BaselineMatchStatus = "Not in baseline"
     explanation: str
+    impact_summary: str = ""
     recommended_action: str
+    auto_approved: Literal[False] = False
 
 
 class ScopeCompareResponse(BaseModel):
     mode: Literal["demo", "gemini", "openai"]
+    fallback_triggered: bool = False
+    fallback_reason: Optional[str] = None
     follow_up_message: str
     changes: list[ScopeChangeItem]
     summary: dict[str, int]
+    safeguard_notice: str = (
+        "Scope Guard never auto-approves additions, modifications, or conflicts. "
+        "Review each item against the agreed brief before updating commitments."
+    )
 
 
 class SampleRequestItem(BaseModel):

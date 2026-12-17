@@ -42,12 +42,15 @@ def analyze_in_demo_mode(
 
     if matched_sample_id == "saas-portal":
         title, reqs, conflicts, lab = _curated_saas_portal()
+        low_signal_warning = None
     elif matched_sample_id == "bakery-ecommerce":
         title, reqs, conflicts, lab = _curated_bakery_ecommerce()
+        low_signal_warning = None
     elif matched_sample_id == "fitness-mvp":
         title, reqs, conflicts, lab = _curated_fitness_mvp()
+        low_signal_warning = None
     else:
-        title, reqs, conflicts, lab = _heuristic_analyze(text)
+        title, reqs, conflicts, lab, low_signal_warning = _heuristic_analyze(text)
 
     stages = [
         "Stage 1: Candidate requirement & span extraction (Demo Engine)",
@@ -70,6 +73,9 @@ def analyze_in_demo_mode(
         analysis_id=f"demo-{uuid.uuid4().hex[:8]}",
         mode="demo",
         model_used="BriefReady Deterministic Demo Engine (No API Key Required)",
+        fallback_triggered=False,
+        fallback_reason=None,
+        low_signal_warning=low_signal_warning,
         original_text=request_text,
         project_title_suggestion=title,
         summary_stats=stats,
@@ -672,188 +678,260 @@ def _curated_fitness_mvp() -> (
 
 VAGUE_TRIGGERS: list[tuple[str, str, str, list[tuple[str, str, str, str]]]] = [
     (
-        r"\b(modern|premium|high-end|sleek|luxury|polished)\b",
-        "Subjective visual expectation",
-        "Visual quality terms mean different things across stakeholders and directly drive design hours.",
+        r"\b(modern|premium|high-end|sleek|luxury|polished|clean|high quality|user-friendly|intuitive)\b",
+        "Subjective visual or UX expectation",
+        "Subjective quality terms mean different things across stakeholders and directly drive design and polish hours.",
         [
             (
                 "Option A: Clean Design System",
-                "Structured typography, cohesive palette, and responsive components without custom 3D or bespoke artwork.",
-                "Predictable design effort; keeps focus on usability and fast launch.",
+                "Structured typography, cohesive palette, and responsive standard components without custom 3D or bespoke artwork.",
+                "Predictable UI deliverable using proven layout patterns; fast to ship.",
                 "Low-to-moderate design effort",
             ),
             (
                 "Option B: Bespoke Brand Experience",
-                "Custom illustrations, tailored visual storytelling, and bespoke motion interactions.",
-                "Expands design & frontend phases; requires visual moodboard alignment first.",
+                "Custom illustrations, tailored visual storytelling, micro-interactions, and dedicated UX polish iterations.",
+                "Expands deliverable to include custom art direction and bespoke frontend motion.",
                 "High design & frontend effort",
             ),
         ],
     ),
     (
-        r"\b(simple|basic|lightweight|minimal|easy)\b",
-        "Undefined simplicity boundary",
-        "'Simple' often hides multi-step workflows (auth, permissions, edge cases) that still require engineering.",
+        r"\b(simple|basic|lightweight|minimal|easy|mvp)\b",
+        "Undefined simplicity / MVP boundary",
+        "'Simple' or 'MVP' often hides multi-step workflows (auth, permissions, edge cases) that still require engineering.",
         [
             (
                 "Option A: Essential Core Flow Only",
-                "Minimum viable screens with single role and manual/lightweight admin handling.",
-                "Maintains fast delivery and tight scope.",
+                "Minimum viable screens with single user role and lightweight/manual operational handling.",
+                "Delivers one core workflow with tight scope and fewer failure paths.",
                 "Lightweight v1 scope",
             ),
             (
                 "Option B: Full Self-Serve Workflow",
-                "Includes automated onboarding, edge-case validation, and self-service management.",
-                "Adds backend rules and UX states beyond a minimal build.",
+                "Includes automated onboarding, validation rules, error recovery, and self-service management.",
+                "Delivers a production-hardened self-serve workflow with extra backend & QA states.",
                 "Moderate-to-high scope",
             ),
         ],
     ),
     (
         r"\b(asap|soon|quickly|urgent|rush|fast)\b",
-        "Unanchored urgency / deadline",
-        "Urgency words without a calendar date create unspoken expectations about turnaround and scope cuts.",
+        "Unanchored urgency or performance expectation",
+        "Urgency words without a calendar date create unspoken expectations about turnaround, scope cuts, or latency targets.",
         [
             (
                 "Option A: Phased Rapid Release",
                 "Deliver core must-have workflow first by an agreed target date; schedule secondary features in Phase 2.",
-                "Protects launch certainty without sacrificing quality.",
+                "Delivers a focused Phase 1 milestone with high schedule certainty.",
                 "High schedule predictability",
             ),
             (
                 "Option B: Full-Scope Single Launch",
                 "Wait to release until every requested capability is completed and tested together.",
-                "Requires confirming an exact realistic launch date before kickoff.",
+                "Delivers the full requested surface area in one release with a longer calendar window.",
                 "Longer lead time",
             ),
         ],
     ),
     (
-        r"\b(smart|ai|intelligent|automated|seamless|scalable)\b",
+        r"\b(smart|ai|intelligent|automated|seamless|scalable|robust|flexible)\b",
         "Unspecified intelligence or automation depth",
-        "Terms like 'smart' or 'automated' could mean simple rule-based logic or complex AI/integration pipelines.",
+        "Terms like 'smart' or 'automated' could mean deterministic rule-based logic or adaptive AI/integration pipelines.",
         [
             (
                 "Option A: Deterministic Rules & Templates",
                 "Predictable rule-based logic or structured automation triggered by explicit user actions.",
-                "Reliable, transparent, and easy to verify in version 1.",
+                "Delivers transparent, testable rules with zero external model latency or hallucination risk.",
                 "Low-to-moderate engineering effort",
             ),
             (
                 "Option B: Adaptive AI / Deep Integration",
                 "LLM or ML-driven behavior with prompt/validation guardrails and external API orchestration.",
-                "Adds testing, validation, and API cost considerations.",
+                "Delivers AI-assisted capabilities plus evaluation, fallback handling, and API cost planning.",
                 "Higher engineering & QA effort",
             ),
         ],
     ),
     (
-        r"\b(admin panel|dashboard|portal|analytics|reports)\b",
+        r"\b(admin panel|dashboard|portal|analytics|reports|cms)\b",
         "Broad feature term with unspecified roles & actions",
-        "Dashboard/portal requests vary widely based on user roles, live data vs. static exports, and permissions.",
+        "Dashboard/portal requests vary widely based on user roles, live data vs. static exports, and CRUD permissions.",
         [
             (
                 "Option A: Focused Read & Essential Actions",
                 "Single-role view with core summary metrics or uploaded documents and basic filtering.",
-                "Keeps data model and permissions straightforward.",
+                "Delivers a focused single-role view without multi-tenant permission matrices.",
                 "Moderate effort",
             ),
             (
                 "Option B: Multi-Role Interactive Console",
                 "Role-based access control, real-time filtering, CRUD workflows, and export/audit features.",
-                "Substantially expands backend APIs and authorization testing.",
+                "Delivers a full multi-role console with authorization middleware and audit history.",
                 "High full-stack effort",
+            ),
+        ],
+    ),
+    (
+        r"\b(integrate|integration|sync|connect with|api|third[- ]party|etc\.?|similar to)\b",
+        "Open-ended integration or reference scope",
+        "Open-ended integration phrases or 'etc.' leave external APIs, data direction, and error handling unspecified.",
+        [
+            (
+                "Option A: One-Way Webhook / Link Integration",
+                "Outbound link, embed, or simple one-way event push to a single named external tool.",
+                "Delivers basic connectivity with minimal external API maintenance.",
+                "Low-to-moderate effort",
+            ),
+            (
+                "Option B: Two-Way Real-Time Sync",
+                "Bi-directional API synchronization with auth tokens, conflict resolution, and retry queues.",
+                "Delivers full two-way sync requiring external API documentation and failure recovery.",
+                "High backend & QA effort",
             ),
         ],
     ),
 ]
 
 
+_PROJECT_SIGNAL_RE = re.compile(
+    r"\b(website|web|app|portal|dashboard|store|shop|e-commerce|ecommerce|landing|page|feature|"
+    r"build|create|need|want|develop|design|client|user|admin|login|auth|payment|checkout|"
+    r"api|database|mobile|ios|android|blog|pricing|report|booking|calendar|mvp|software|system)\b",
+    re.IGNORECASE,
+)
+
+
 def _heuristic_analyze(
     text: str,
-) -> tuple[str, list[RequirementItem], list[ConflictItem], list[InterpretationLabItem]]:
-    sentences = [
+) -> tuple[str, list[RequirementItem], list[ConflictItem], list[InterpretationLabItem], Optional[str]]:
+    raw_sentences = [
         s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()
     ]
-    if not sentences:
-        sentences = [text]
+    if not raw_sentences:
+        raw_sentences = [text]
+
+    # Deduplicate repeated identical sentences (ignoring case/whitespace)
+    sentences: list[str] = []
+    seen_norm: set[str] = set()
+    for sent in raw_sentences:
+        norm = re.sub(r"\s+", " ", sent).strip().lower()
+        if norm and norm not in seen_norm:
+            seen_norm.add(norm)
+            sentences.append(sent)
+
+    signal_matches = len(_PROJECT_SIGNAL_RE.findall(text))
+    low_signal_warning: Optional[str] = None
+    if signal_matches == 0 or len(re.findall(r"[a-zA-Z]{3,}", text)) < 3:
+        low_signal_warning = (
+            "This input contains few or no concrete software/project requirements. "
+            "No deliverables were fabricated—review the Missing essentials below or paste a more detailed client message."
+        )
 
     reqs: list[RequirementItem] = []
     lab: list[InterpretationLabItem] = []
     conflicts: list[ConflictItem] = []
 
     unclear_ids: list[str] = []
+    seen_trigger_keys: set[str] = set()
     has_urgency = bool(re.search(r"\b(asap|soon|urgent|2 weeks|next week|quickly|fast)\b", text, re.I))
     has_heavy_scope = bool(
         re.search(r"\b(portal|admin|dashboard|e-commerce|payment|ai|smart|custom|mobile app)\b", text, re.I)
     )
     has_budget_tight = bool(re.search(r"\b(affordable|cheap|basic|lightweight|budget|minimal)\b", text, re.I))
 
-    for idx, sent in enumerate(sentences[:10], start=1):
-        req_id = f"req-{idx}"
-        matched_trigger = None
-        matched_phrase = None
-        for pattern, reason_title, why_matters, opts in VAGUE_TRIGGERS:
-            m = re.search(pattern, sent, re.IGNORECASE)
-            if m:
-                matched_trigger = (reason_title, why_matters, opts)
-                matched_phrase = m.group(0)
-                break
+    req_counter = 1
+    if not low_signal_warning:
+        for sent in sentences[:12]:
+            cat = _infer_category(sent)
+            matched_in_sentence: list[tuple[str, str, str, list[tuple[str, str, str, str]]]] = []
 
-        cat = _infer_category(sent)
-        if matched_trigger:
-            reason_title, why_matters, opts = matched_trigger
-            reqs.append(
-                RequirementItem(
-                    id=req_id,
-                    title=f"{reason_title}: '{matched_phrase}'",
-                    description=sent,
-                    category=cat,
-                    classification="Unclear",
-                    resolution_status="unconfirmed",
-                    source_quote=sent,
-                    ambiguity_reason=why_matters,
-                    impact_level="High",
-                )
-            )
-            unclear_ids.append(req_id)
+            for pattern, reason_title, why_matters, opts in VAGUE_TRIGGERS:
+                m = re.search(pattern, sent, re.IGNORECASE)
+                if m:
+                    phrase = m.group(0)
+                    dedupe_key = f"{reason_title}:{phrase.lower()}"
+                    if dedupe_key not in seen_trigger_keys:
+                        seen_trigger_keys.add(dedupe_key)
+                        matched_in_sentence.append((phrase, reason_title, why_matters, opts))
 
-            lab_opts = [
-                InterpretationOption(
-                    id=f"opt-{idx}-{o_idx}",
-                    label=o_label,
-                    meaning=o_meaning,
-                    scope_impact=o_scope,
-                    timeline_effort=o_effort,
-                    assumptions=["Requires client sign-off before development begins"],
-                )
-                for o_idx, (o_label, o_meaning, o_scope, o_effort) in enumerate(opts, start=1)
-            ]
-            lab.append(
-                InterpretationLabItem(
-                    requirement_id=req_id,
-                    ambiguous_phrase=matched_phrase or sent[:45],
-                    source_quote=sent,
-                    why_it_matters=why_matters,
-                    clarification_question=(
-                        f"Regarding \"{matched_phrase}\", which option best matches your intent for version 1?"
-                    ),
-                    options=lab_opts,
-                )
-            )
-        else:
-            reqs.append(
-                RequirementItem(
-                    id=req_id,
-                    title=_summarize_sentence(sent),
-                    description=sent,
-                    category=cat,
-                    classification="Confirmed",
-                    resolution_status="confirmed_by_client",
-                    source_quote=sent,
-                    impact_level="Medium",
-                )
-            )
+            if matched_in_sentence:
+                # Create an Unclear requirement & Interpretation Lab entry per distinct ambiguity found
+                for matched_phrase, reason_title, why_matters, opts in matched_in_sentence[:2]:
+                    req_id = f"req-{req_counter}"
+                    req_counter += 1
+                    reqs.append(
+                        RequirementItem(
+                            id=req_id,
+                            title=f"{reason_title}: '{matched_phrase}'",
+                            description=sent,
+                            category=cat,
+                            classification="Unclear",
+                            resolution_status="unconfirmed",
+                            source_quote=sent,
+                            ambiguity_reason=why_matters,
+                            impact_level="High",
+                        )
+                    )
+                    unclear_ids.append(req_id)
+
+                    lab_opts = [
+                        InterpretationOption(
+                            id=f"opt-{req_counter}-{o_idx}",
+                            label=o_label,
+                            meaning=o_meaning,
+                            scope_impact=o_scope,
+                            deliverable_delta=o_scope,
+                            timeline_effort=o_effort,
+                            assumptions=["Requires client sign-off before development begins"],
+                        )
+                        for o_idx, (o_label, o_meaning, o_scope, o_effort) in enumerate(opts, start=1)
+                    ]
+                    lab.append(
+                        InterpretationLabItem(
+                            requirement_id=req_id,
+                            ambiguous_phrase=matched_phrase or sent[:45],
+                            source_quote=sent,
+                            why_it_matters=why_matters,
+                            clarification_question=(
+                                f"Regarding \"{matched_phrase}\", which option best matches your intent for version 1?"
+                            ),
+                            options=lab_opts,
+                        )
+                    )
+            else:
+                # Only treat as Confirmed if sentence has meaningful length & project signal
+                if len(sent.split()) >= 3 and _PROJECT_SIGNAL_RE.search(sent):
+                    req_id = f"req-{req_counter}"
+                    req_counter += 1
+                    reqs.append(
+                        RequirementItem(
+                            id=req_id,
+                            title=_summarize_sentence(sent),
+                            description=sent,
+                            category=cat,
+                            classification="Confirmed",
+                            resolution_status="confirmed_by_client",
+                            source_quote=sent,
+                            impact_level="Medium",
+                        )
+                    )
+                elif len(sent.split()) >= 2:
+                    req_id = f"req-{req_counter}"
+                    req_counter += 1
+                    reqs.append(
+                        RequirementItem(
+                            id=req_id,
+                            title=f"Unstructured note: {_summarize_sentence(sent)}",
+                            description=sent,
+                            category="other",
+                            classification="Unclear",
+                            resolution_status="unconfirmed",
+                            source_quote=sent,
+                            ambiguity_reason="Statement lacks specific deliverable, feature, or acceptance detail.",
+                            impact_level="Medium",
+                        )
+                    )
 
     # Check common missing project essentials
     missing_checks = [
@@ -887,7 +965,7 @@ def _heuristic_analyze(
         ),
     ]
 
-    next_idx = len(reqs) + 1
+    next_idx = req_counter
     for pattern, title, cat, reason, impact in missing_checks:
         if not re.search(pattern, text, re.IGNORECASE):
             reqs.append(
@@ -921,7 +999,7 @@ def _heuristic_analyze(
         )
 
     title_guess = _guess_title(text)
-    return title_guess, reqs, conflicts, lab
+    return title_guess, reqs, conflicts, lab, low_signal_warning
 
 
 def _infer_category(sentence: str) -> str:

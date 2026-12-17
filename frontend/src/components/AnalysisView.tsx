@@ -7,7 +7,9 @@ import {
   Edit3,
   FlaskConical,
   HelpCircle,
+  Info,
   Quote,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -68,8 +70,10 @@ export function AnalysisView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [showValidation, setShowValidation] = useState(false);
+  const [expandedRiskFactors, setExpandedRiskFactors] = useState<Record<string, boolean>>({});
 
   const labReqIds = new Set(analysis.interpretation_lab.map((l) => l.requirement_id));
+  const reqMap = new Map(requirements.map((r) => [r.id, r]));
 
   const filteredReqs =
     filter === 'All'
@@ -79,6 +83,10 @@ export function AnalysisView({
   const confirmedCount = requirements.filter((r) => r.classification === 'Confirmed').length;
   const unclearCount = requirements.filter((r) => r.classification === 'Unclear').length;
   const missingCount = requirements.filter((r) => r.classification === 'Missing').length;
+  const unresolvedRiskCount = analysis.risk_radar.filter((risk) => {
+    const req = reqMap.get(risk.requirement_id);
+    return !req || (req.resolution_status !== 'confirmed_by_client' && req.resolution_status !== 'not_applicable');
+  }).length;
 
   const startEdit = (req: RequirementItem) => {
     setEditingId(req.id);
@@ -92,6 +100,28 @@ export function AnalysisView({
 
   return (
     <div className="space-y-6">
+      {/* Honest Fallback Disclosure (if Live AI failed and deterministic fallback was used) */}
+      {analysis.fallback_triggered && analysis.fallback_reason && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div>
+            <div className="font-semibold">Deterministic Fallback Active</div>
+            <p className="mt-0.5 leading-relaxed">{analysis.fallback_reason}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Low-Signal / Non-Actionable Input Notice */}
+      {analysis.low_signal_warning && (
+        <div className="flex items-start gap-3 rounded-2xl border border-slate-300 bg-slate-50 p-4 text-xs text-slate-900">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-700" />
+          <div>
+            <div className="font-semibold">Low Actionable Detail Detected</div>
+            <p className="mt-0.5 leading-relaxed">{analysis.low_signal_warning}</p>
+          </div>
+        </div>
+      )}
+
       {/* KPI Summary Bar */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-stoneBorder bg-surface p-4 shadow-sm">
@@ -186,151 +216,166 @@ export function AnalysisView({
             </div>
           </div>
 
-          <div className="space-y-3">
-            {filteredReqs.map((req) => {
-              const style = CLASSIFICATION_STYLES[req.classification];
-              const Icon = style.icon;
-              const hasLab = labReqIds.has(req.id);
-              const isEditing = editingId === req.id;
+          {filteredReqs.length === 0 ? (
+            <div className="rounded-2xl border border-stoneBorder bg-surface p-8 text-center text-sm text-mutedInk">
+              No items match the "{filter}" filter for this request.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredReqs.map((req) => {
+                const style = CLASSIFICATION_STYLES[req.classification];
+                const Icon = style.icon;
+                const hasLab = labReqIds.has(req.id);
+                const isEditing = editingId === req.id;
 
-              return (
-                <div
-                  key={req.id}
-                  onMouseEnter={() => onHighlightQuote(req.source_quote)}
-                  className={`rounded-2xl border border-stoneBorder bg-surface p-4 shadow-sm transition hover:border-olive/40 ${style.border}`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {req.classification}
-                      </span>
-                      <span className="rounded-full bg-canvas px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-mutedInk">
-                        {req.category}
-                      </span>
-                      <span className="rounded-full border border-stoneBorder px-2 py-0.5 text-[11px] font-medium text-mutedInk">
-                        {req.impact_level} impact
-                      </span>
-                    </div>
-
-                    <select
-                      aria-label={`Resolution status for ${req.title}`}
-                      value={req.resolution_status}
-                      onChange={(e) =>
-                        onUpdateRequirement(req.id, {
-                          resolution_status: e.target.value as ResolutionStatus,
-                        })
-                      }
-                      className="rounded-lg border border-stoneBorder bg-canvas px-2.5 py-1 text-xs font-medium text-ink focus:border-olive focus:outline-none"
-                    >
-                      {Object.entries(RESOLUTION_LABELS).map(([val, label]) => (
-                        <option key={val} value={val}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <h3 className="mt-2.5 text-sm font-semibold text-ink">{req.title}</h3>
-
-                  {isEditing ? (
-                    <div className="mt-2 space-y-2">
-                      <textarea
-                        value={editDraft}
-                        onChange={(e) => setEditDraft(e.target.value)}
-                        rows={2}
-                        className="w-full rounded-xl border border-olive/50 bg-canvas p-2.5 text-xs text-ink focus:outline-none"
-                      />
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => saveEdit(req.id)}
-                          className="rounded-lg bg-ink px-3 py-1 text-xs font-medium text-white hover:bg-ink/90"
+                return (
+                  <div
+                    key={req.id}
+                    onMouseEnter={() => onHighlightQuote(req.source_quote)}
+                    className={`rounded-2xl border border-stoneBorder bg-surface p-4 shadow-sm transition hover:border-olive/40 ${style.border}`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}
                         >
-                          Save Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="rounded-lg border border-stoneBorder px-3 py-1 text-xs font-medium text-mutedInk hover:text-ink"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="mt-1 text-xs leading-relaxed text-mutedInk">
-                      {req.user_edited_text ? (
-                        <span className="font-medium text-ink">
-                          [Edited] {req.user_edited_text}
+                          <Icon className="h-3.5 w-3.5" />
+                          {req.classification}
                         </span>
-                      ) : (
-                        req.description
-                      )}
-                    </p>
-                  )}
-
-                  {req.confirmed_meaning && (
-                    <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs text-emerald-900">
-                      <span className="font-semibold">Selected meaning:</span> {req.confirmed_meaning}
-                    </div>
-                  )}
-
-                  {/* Source Quote Traceability */}
-                  {req.source_quote ? (
-                    <button
-                      type="button"
-                      onClick={() => onHighlightQuote(req.source_quote)}
-                      className="mt-3 flex w-full items-start gap-2 rounded-xl border border-stoneBorder bg-canvas/80 p-2.5 text-left text-xs text-ink hover:bg-olive-light/40"
-                    >
-                      <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-olive" />
-                      <div className="flex-1">
-                        <span className="italic">"{req.source_quote}"</span>
-                        {req.quote_verified && (
-                          <span className="ml-2 inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
-                            <ShieldCheck className="h-2.5 w-2.5" /> Verified
-                          </span>
-                        )}
+                        <span className="rounded-full bg-canvas px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-mutedInk">
+                          {req.category}
+                        </span>
+                        <span className="rounded-full border border-stoneBorder px-2 py-0.5 text-[11px] font-medium text-mutedInk">
+                          {req.impact_level} impact
+                        </span>
                       </div>
-                    </button>
-                  ) : (
-                    <div className="mt-3 rounded-xl border border-dashed border-stoneBorder bg-canvas/50 px-3 py-2 text-[11px] text-mutedInk">
-                      {req.classification === 'Missing'
-                        ? 'No source quotation — item is missing from the client request (never fabricated).'
-                        : req.verification_note || 'No verbatim source quotation attached.'}
+
+                      <select
+                        aria-label={`Resolution status for ${req.title}`}
+                        value={req.resolution_status}
+                        onChange={(e) =>
+                          onUpdateRequirement(req.id, {
+                            resolution_status: e.target.value as ResolutionStatus,
+                          })
+                        }
+                        className="rounded-lg border border-stoneBorder bg-canvas px-2.5 py-1 text-xs font-medium text-ink focus:border-olive focus:outline-none"
+                      >
+                        {Object.entries(RESOLUTION_LABELS).map(([val, label]) => (
+                          <option key={val} value={val}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  )}
 
-                  {req.ambiguity_reason && (
-                    <p className="mt-2 text-xs text-amber-800">
-                      <span className="font-semibold">Why flagged:</span> {req.ambiguity_reason}
-                    </p>
-                  )}
+                    <h3 className="mt-2.5 text-sm font-semibold text-ink">{req.title}</h3>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stoneBorder/70 pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => startEdit(req)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-stoneBorder px-2.5 py-1 text-xs font-medium text-mutedInk hover:bg-canvas hover:text-ink"
-                    >
-                      <Edit3 className="h-3 w-3" /> Edit wording
-                    </button>
-                    {hasLab && (
+                    {isEditing ? (
+                      <div className="mt-2 space-y-2">
+                        <textarea
+                          value={editDraft}
+                          onChange={(e) => setEditDraft(e.target.value)}
+                          rows={2}
+                          className="w-full rounded-xl border border-olive/50 bg-canvas p-2.5 text-xs text-ink focus:outline-none"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => saveEdit(req.id)}
+                            className="rounded-lg bg-ink px-3 py-1 text-xs font-medium text-white hover:bg-ink/90"
+                          >
+                            Save Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="rounded-lg border border-stoneBorder px-3 py-1 text-xs font-medium text-mutedInk hover:text-ink"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs leading-relaxed text-mutedInk">
+                        {req.user_edited_text ? (
+                          <span className="font-medium text-ink">
+                            [Edited] {req.user_edited_text}
+                          </span>
+                        ) : (
+                          req.description
+                        )}
+                      </p>
+                    )}
+
+                    {req.confirmed_meaning && (
+                      <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs text-emerald-900">
+                        <span className="font-semibold">Selected meaning:</span> {req.confirmed_meaning}
+                      </div>
+                    )}
+
+                    {/* Source Quote Traceability */}
+                    {req.source_quote ? (
                       <button
                         type="button"
-                        onClick={() => onOpenLabForRequirement(req.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-olive-light px-2.5 py-1 text-xs font-semibold text-olive-dark hover:bg-olive/20"
+                        onClick={() => onHighlightQuote(req.source_quote)}
+                        className="mt-3 flex w-full items-start gap-2 rounded-xl border border-stoneBorder bg-canvas/80 p-2.5 text-left text-xs text-ink hover:bg-olive-light/40"
                       >
-                        <FlaskConical className="h-3 w-3" /> Open in Interpretation Lab
+                        <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-olive" />
+                        <div className="flex-1">
+                          <span className="italic">"{req.source_quote}"</span>
+                          {req.quote_verified && (
+                            <span className="ml-2 inline-flex items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
+                              <ShieldCheck className="h-2.5 w-2.5" /> Verified
+                            </span>
+                          )}
+                        </div>
                       </button>
+                    ) : (
+                      <div className="mt-3 rounded-xl border border-dashed border-stoneBorder bg-canvas/50 px-3 py-2 text-[11px] text-mutedInk">
+                        {req.classification === 'Missing'
+                          ? 'No source quotation — item is missing from the client request (never fabricated).'
+                          : req.verification_note || 'No verbatim source quotation attached.'}
+                      </div>
                     )}
+
+                    {req.ambiguity_reason && (
+                      <p className="mt-2 text-xs text-amber-800">
+                        <span className="font-semibold">Why flagged:</span> {req.ambiguity_reason}
+                      </p>
+                    )}
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stoneBorder/70 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => startEdit(req)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-stoneBorder px-2.5 py-1 text-xs font-medium text-mutedInk hover:bg-canvas hover:text-ink"
+                      >
+                        <Edit3 className="h-3 w-3" /> Edit wording
+                      </button>
+                      {req.user_edited_text && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateRequirement(req.id, { user_edited_text: null })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stoneBorder px-2.5 py-1 text-xs font-medium text-mutedInk hover:bg-canvas hover:text-ink"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Reset edit
+                        </button>
+                      )}
+                      {hasLab && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenLabForRequirement(req.id)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-olive-light px-2.5 py-1 text-xs font-semibold text-olive-dark hover:bg-olive/20"
+                        >
+                          <FlaskConical className="h-3 w-3" /> Open in Interpretation Lab
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right: Project Risk Radar & AI Safeguard Audit */}
@@ -338,9 +383,11 @@ export function AnalysisView({
           <div className="rounded-2xl border border-stoneBorder bg-surface p-5 shadow-sm">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-ink">Project Risk Radar</h2>
+                <h2 className="text-base font-semibold text-ink">
+                  Project Risk Radar ({unresolvedRiskCount} open)
+                </h2>
                 <p className="text-xs text-mutedInk">
-                  Unresolved decisions ranked by project impact & dependencies
+                  Explainable impact priority & consequences of leaving decisions unresolved
                 </p>
               </div>
               <button
@@ -352,52 +399,136 @@ export function AnalysisView({
               </button>
             </div>
 
-            <div className="mt-4 space-y-3">
-              {analysis.risk_radar.map((risk, idx) => (
-                <div
-                  key={risk.id}
-                  className="rounded-xl border border-stoneBorder bg-canvas/70 p-3.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-ink">
-                      #{idx + 1} · {risk.title}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        risk.severity === 'Critical'
-                          ? 'bg-rose-100 text-rose-800'
-                          : risk.severity === 'High'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-slate-100 text-slate-700'
+            {analysis.risk_radar.length === 0 ? (
+              <div className="mt-4 rounded-xl border border-dashed border-stoneBorder bg-canvas p-4 text-xs text-mutedInk">
+                No unresolved risks identified for this request.
+              </div>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {analysis.risk_radar.map((risk, idx) => {
+                  const linkedReq = reqMap.get(risk.requirement_id);
+                  const isResolved =
+                    linkedReq?.resolution_status === 'confirmed_by_client' ||
+                    linkedReq?.resolution_status === 'not_applicable';
+                  const factorsOpen = Boolean(expandedRiskFactors[risk.id]);
+
+                  return (
+                    <div
+                      key={risk.id}
+                      onMouseEnter={() => onHighlightQuote(risk.source_quote ?? null)}
+                      className={`rounded-xl border p-3.5 transition ${
+                        isResolved
+                          ? 'border-emerald-200 bg-emerald-50/40 opacity-80'
+                          : 'border-stoneBorder bg-canvas/70'
                       }`}
                     >
-                      {risk.severity} ({risk.risk_score})
-                    </span>
-                  </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold text-ink">
+                          #{idx + 1} · {risk.title}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            isResolved
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : risk.severity === 'Critical'
+                                ? 'bg-rose-100 text-rose-800'
+                                : risk.severity === 'High'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {isResolved ? 'Resolved' : `${risk.severity} (${risk.risk_score}/100)`}
+                        </span>
+                      </div>
 
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stoneBorder">
-                    <div
-                      className={`h-full rounded-full ${
-                        risk.severity === 'Critical'
-                          ? 'bg-rose-600'
-                          : risk.severity === 'High'
-                            ? 'bg-amber-500'
-                            : 'bg-olive'
-                      }`}
-                      style={{ width: `${risk.risk_score}%` }}
-                    />
-                  </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stoneBorder">
+                        <div
+                          className={`h-full rounded-full ${
+                            isResolved
+                              ? 'bg-emerald-600'
+                              : risk.severity === 'Critical'
+                                ? 'bg-rose-600'
+                                : risk.severity === 'High'
+                                  ? 'bg-amber-500'
+                                  : 'bg-olive'
+                          }`}
+                          style={{ width: `${risk.risk_score}%` }}
+                        />
+                      </div>
 
-                  <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-mutedInk">
-                    <span className="font-medium text-ink">{risk.impact_area}</span>
-                    {risk.dependency_count > 0 && (
-                      <span>· Shapes {risk.dependency_count} downstream item(s)</span>
-                    )}
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-mutedInk">{risk.rationale}</p>
-                </div>
-              ))}
-            </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-mutedInk">
+                        <span className="font-medium text-ink">{risk.impact_area}</span>
+                        {risk.classification && (
+                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-ink ring-1 ring-stoneBorder">
+                            {risk.classification}
+                          </span>
+                        )}
+                        {risk.dependency_count > 0 && (
+                          <span>· Shapes {risk.dependency_count} downstream item(s)</span>
+                        )}
+                      </div>
+
+                      {risk.consequence && (
+                        <p className="mt-2 text-xs leading-relaxed text-ink">
+                          <span className="font-semibold">Consequence if unresolved:</span>{' '}
+                          {risk.consequence}
+                        </p>
+                      )}
+
+                      {risk.source_quote ? (
+                        <button
+                          type="button"
+                          onClick={() => onHighlightQuote(risk.source_quote ?? null)}
+                          className="mt-2 block text-left text-[11px] italic text-olive-dark hover:underline"
+                        >
+                          Evidence: "{risk.source_quote}"
+                        </button>
+                      ) : (
+                        <div className="mt-1.5 text-[11px] text-rose-700">
+                          Evidence link: Missing from original request
+                        </div>
+                      )}
+
+                      {risk.score_factors && risk.score_factors.length > 0 && (
+                        <div className="mt-2 border-t border-stoneBorder/70 pt-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedRiskFactors((prev) => ({
+                                ...prev,
+                                [risk.id]: !prev[risk.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-olive-dark hover:underline"
+                          >
+                            {factorsOpen ? 'Hide' : 'Why this priority?'} ({risk.score_factors.length} criteria)
+                            {factorsOpen ? (
+                              <ChevronUp className="h-3 w-3" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3" />
+                            )}
+                          </button>
+                          {factorsOpen && (
+                            <ul className="mt-1.5 space-y-1 text-[11px] text-mutedInk">
+                              {risk.score_factors.map((f, fIdx) => (
+                                <li key={fIdx} className="flex justify-between gap-2">
+                                  <span>
+                                    <strong className="text-ink">{f.label}:</strong> {f.detail}
+                                  </span>
+                                  <span className="shrink-0 font-mono font-semibold text-ink">
+                                    +{f.points}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Pipeline Validation & Safeguards Card */}
@@ -416,7 +547,7 @@ export function AnalysisView({
                   <div className="text-xs text-mutedInk">
                     {analysis.validation_report.quotes_verified}/
                     {analysis.validation_report.quotes_checked} quotes verified ·{' '}
-                    {analysis.validation_report.quotes_downgraded} downgraded
+                    {analysis.validation_report.quotes_downgraded} downgraded · Mode: {analysis.mode.toUpperCase()}
                   </div>
                 </div>
               </div>

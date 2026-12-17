@@ -1,6 +1,7 @@
 # BriefReady REST API Documentation
 
 Base URL (Local): `http://127.0.0.1:8000`  
+Hosted Render API: `https://briefready-api-sqyy.onrender.com`  
 Interactive OpenAPI / Swagger Docs: `GET /docs`  
 OpenAPI JSON Schema: `GET /openapi.json`
 
@@ -29,9 +30,7 @@ Returns service status, active AI provider (`demo`, `gemini`, or `openai`), and 
 ## 2. Sample Client Requests
 
 ### `GET /api/samples`
-Returns curated realistic client project requests (and sample follow-up messages for Scope Guard) so judges and users can test BriefReady immediately without writing a prompt.
-
-**Response (`200 OK`):** Array of `SampleRequestItem` objects (`id`, `title`, `tag`, `summary`, `request_text`, `follow_up_example`).
+Returns three curated client project requests and matching follow-up Scope Guard examples (`saas-portal`, `bakery-ecommerce`, `fitness-mvp`).
 
 ---
 
@@ -39,10 +38,12 @@ Returns curated realistic client project requests (and sample follow-up messages
 
 ### `POST /api/analyze`
 Executes BriefReady's staged analysis pipeline:
-1. Requirement & span extraction
-2. Three-state classification (`Confirmed`, `Unclear`, `Missing`) & conflict detection
-3. Interpretation Lab alternative generation for `Unclear` items
-4. Deterministic verbatim quote verification, Pydantic validation, and Project Risk Radar ranking
+1. Request validation (`15–15,000` non-whitespace characters)
+2. Requirement & span extraction + Three-state classification (`Confirmed`, `Unclear`, `Missing`) + Conflict detection
+3. Interpretation Lab generation for `Unclear` items (with `deliverable_difference` and `deliverable_delta`)
+4. Deterministic verbatim quote verification, Pydantic validation, and explainable 4-criterion Risk Radar scoring
+
+If Live AI is enabled and fails (timeout, HTTP error, or malformed JSON), BriefReady automatically falls back to the Deterministic Fallback Engine and returns `fallback_triggered: true` with `fallback_reason`.
 
 **Request Body:**
 ```json
@@ -52,38 +53,19 @@ Executes BriefReady's staged analysis pipeline:
   "sample_id": "saas-portal"
 }
 ```
-- `request_text` (string, 15–15,000 chars): Raw pasted client message.
-- `use_demo` (boolean, default `false`): Forces deterministic zero-key Demo Mode.
-- `sample_id` (optional string): Associates curated demo scenario if unmodified.
 
-**Response (`200 OK`):** `AnalyzeResponse` containing:
-- `mode` (`"demo" | "gemini" | "openai"`) & `model_used`
-- `summary_stats` (`confirmed_count`, `unclear_count`, `missing_count`, `conflict_count`, `verified_quote_rate`)
-- `requirements[]` (with `source_quote`, `quote_verified`, `resolution_status`, `ambiguity_reason`, `impact_level`)
-- `conflicts[]`
-- `interpretation_lab[]` (with `options[]` locked to `is_confirmed: false`)
-- `risk_radar[]` (deterministically scored `1–100` with severity & rationale)
-- `clarification_questions[]` (ranked by Risk Radar score)
-- `validation_report` (quotes checked, verified, downgraded, missing quotes stripped, safeguards applied)
+**Response (`200 OK`):** `AnalyzeResponse` containing `mode`, `model_used`, `fallback_triggered`, `fallback_reason`, `low_signal_warning`, `summary_stats`, `requirements[]`, `conflicts[]`, `interpretation_lab[]`, `risk_radar[]` (with `consequence` and `score_factors[]`), `clarification_questions[]`, `validation_report`, and `responsible_ai_notice`.
 
 ---
 
 ## 4. Generate Editable Brief & Checklist
 
 ### `POST /api/brief/generate`
-Compiles a structured project brief and deliverables checklist strictly from human-confirmed resolutions. Unresolved or awaiting-confirmation items remain clearly isolated under `to_be_confirmed` and marked `"To be confirmed"`.
-
-**Request Body:** `BriefGenerateRequest` (`project_title`, `client_name`, `prepared_by`, `original_text`, `requirements`, `interpretation_lab`, `custom_notes`).
-
-**Response (`200 OK`):** `BriefResponse` (`confirmed_summary`, `confirmed_deliverables`, `constraints_and_timeline`, `responsibilities`, `to_be_confirmed`, `not_applicable_items`, `markdown_export`).
+Compiles a structured project brief and deliverables checklist strictly from items with `resolution_status == "confirmed_by_client"`. Unresolved and `awaiting_confirmation` items remain clearly separated under `to_be_confirmed` and marked `"To be confirmed"`.
 
 ---
 
 ## 5. Scope Guard Comparison
 
 ### `POST /api/scope-guard/compare`
-Compares a follow-up client message against the current baseline requirements and classifies each statement as `Added`, `Modified`, `Conflict`, or `Existing` with verbatim quote verification.
-
-**Request Body:** `ScopeCompareRequest` (`baseline_requirements`, `follow_up_message`, `use_demo`).
-
-**Response (`200 OK`):** `ScopeCompareResponse` (`mode`, `follow_up_message`, `changes[]`, `summary`).
+Compares a follow-up client message (`10–10,000` non-whitespace characters) against the baseline requirements and agreed brief summary. Classifies each clause as `Added`, `Modified`, `Conflict`, or `Existing`, attaches both follow-up `source_quote` (`quote_verified`) and `baseline_evidence` (`baseline_status`), and enforces `auto_approved: false`.
