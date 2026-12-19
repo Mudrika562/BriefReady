@@ -41,7 +41,7 @@ This document summarizes every improvement implemented in Round 3 on top of the 
 - **Graceful Live AI Fallback (`ai_pipeline.py`):** If a configured Gemini or OpenAI call times out, returns an HTTP error, or emits malformed/invalid JSON, BriefReady automatically falls back to the Deterministic Engine instead of crashing with HTTP 502—and discloses `fallback_triggered` + `fallback_reason` transparently in the UI.
 - **Strict Input Validation (`schemas.py`, `App.tsx`):** Added Pydantic validators rejecting whitespace-only strings (`"        "`) and oversized requests cleanly with clear inline messages.
 - **Low-Signal & Repeated-Text Handling (`demo_engine.py`):** Deduplicates repeated sentences and detects gibberish / zero-requirement inputs (`low_signal_warning`) without inventing fake deliverables.
-- **Resilient API Client & Clipboard (`api.ts`, `clipboard.ts`):** Added 35s `AbortController` timeouts, clear offline/cold-start retry UI, and non-HTTPS clipboard fallback + `.txt` download for clarification questions.
+- **Resilient API Client, Cold-Start Handling & Clipboard (`api.ts`, `App.tsx`, `clipboard.ts`):** Uses `65s`/`75s` `AbortController` timeouts (accommodating 20–50s Render free-tier cold starts), automatic one-time retry on idempotent GET bootstrap calls, progressive cold-start loading feedback, synchronous `useRef` submission locks preventing duplicate POST requests, safe manual retry buttons, and non-HTTPS clipboard fallback + `.txt` download for clarification questions.
 
 ---
 

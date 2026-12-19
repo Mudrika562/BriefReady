@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ClipboardList,
@@ -64,6 +64,8 @@ function readTabFromHash(): WorkflowTab | null {
 
 export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [apiBootstrapping, setApiBootstrapping] = useState(true);
+  const [apiWakingSlowly, setApiWakingSlowly] = useState(false);
   const [apiOffline, setApiOffline] = useState(false);
   const [samples, setSamples] = useState<SampleRequestItem[]>([]);
   const [activeTab, setActiveTab] = useState<WorkflowTab>('input');
@@ -73,8 +75,13 @@ export default function App() {
   const [useDemo, setUseDemo] = useState(true);
 
   const [analyzing, setAnalyzing] = useState(false);
+  const [slowAnalyzeNotice, setSlowAnalyzeNotice] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<AnalyzeResponse | null>(null);
+
+  const analyzeInFlightRef = useRef(false);
+  const scopeInFlightRef = useRef(false);
+  const bootstrapInFlightRef = useRef(false);
 
   const [requirements, setRequirements] = useState<RequirementItem[]>([]);
   const [labItems, setLabItems] = useState<InterpretationLabItem[]>([]);
@@ -106,25 +113,39 @@ export default function App() {
   };
 
   const loadBackendBootstrap = () => {
+    if (bootstrapInFlightRef.current) return;
+    bootstrapInFlightRef.current = true;
     setApiOffline(false);
-    fetchHealth()
-      .then((h) => {
-        setHealth(h);
-        setApiOffline(false);
-        if (h.live_ai_configured) {
-          setUseDemo(false);
+    setApiBootstrapping(true);
+    setApiWakingSlowly(false);
+
+    const slowTimer = window.setTimeout(() => {
+      setApiWakingSlowly(true);
+    }, 4000);
+
+    Promise.allSettled([fetchHealth(), fetchSamples()])
+      .then(([healthRes, samplesRes]) => {
+        if (healthRes.status === 'fulfilled') {
+          setHealth(healthRes.value);
+          setApiOffline(false);
+          if (healthRes.value.live_ai_configured) {
+            setUseDemo(false);
+          }
+        } else {
+          setHealth(null);
+          setApiOffline(true);
+        }
+
+        if (samplesRes.status === 'fulfilled') {
+          setSamples(samplesRes.value);
         }
       })
-      .catch(() => {
-        setHealth(null);
-        setApiOffline(true);
+      .finally(() => {
+        window.clearTimeout(slowTimer);
+        bootstrapInFlightRef.current = false;
+        setApiBootstrapping(false);
+        setApiWakingSlowly(false);
       });
-
-    fetchSamples()
-      .then((list) => {
-        setSamples(list);
-      })
-      .catch(() => setSamples([]));
   };
 
   // Load health, samples, saved workspace, and sync browser hash navigation
@@ -257,6 +278,8 @@ export default function App() {
   };
 
   const handleAnalyze = async () => {
+    if (analyzeInFlightRef.current) return;
+
     const trimmed = requestText.trim();
     if (trimmed.length === 0) {
       setAnalyzeError('Please paste a client project request or pick a sample scenario first.');
@@ -273,8 +296,14 @@ export default function App() {
       return;
     }
 
+    analyzeInFlightRef.current = true;
     setAnalyzing(true);
+    setSlowAnalyzeNotice(false);
     setAnalyzeError(null);
+
+    const slowTimer = window.setTimeout(() => {
+      setSlowAnalyzeNotice(true);
+    }, 4500);
 
     try {
       const res = await analyzeRequest({
@@ -307,7 +336,10 @@ export default function App() {
         err instanceof Error ? err.message : 'Unable to analyze request. Try Demo Mode or retry.'
       );
     } finally {
+      window.clearTimeout(slowTimer);
+      analyzeInFlightRef.current = false;
       setAnalyzing(false);
+      setSlowAnalyzeNotice(false);
     }
   };
 
@@ -423,12 +455,13 @@ export default function App() {
   };
 
   const handleScopeCompare = async () => {
-    if (!analysis) return;
+    if (!analysis || scopeInFlightRef.current) return;
     const trimmed = followUpText.trim();
     if (trimmed.length < 10) {
       setScopeError('Please enter at least 10 non-whitespace characters for the follow-up message.');
       return;
     }
+    scopeInFlightRef.current = true;
     setScopeLoading(true);
     setScopeError(null);
     try {
@@ -444,6 +477,7 @@ export default function App() {
         err instanceof Error ? err.message : 'Unable to compare follow-up message.'
       );
     } finally {
+      scopeInFlightRef.current = false;
       setScopeLoading(false);
     }
   };
@@ -533,19 +567,23 @@ export default function App() {
                 className={`h-2 w-2 rounded-full ${
                   apiOffline
                     ? 'bg-rose-500'
-                    : useDemo || !health?.live_ai_configured
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
+                    : apiBootstrapping
+                      ? 'animate-pulse bg-amber-400'
+                      : useDemo || !health?.live_ai_configured
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
                 }`}
               />
               <span className="font-medium text-ink">
                 {apiOffline
                   ? 'API Offline (Check Connection)'
-                  : useDemo
-                    ? 'Demo Mode (No API Key Needed)'
-                    : health?.live_ai_configured
-                      ? `Live AI (${health.active_provider.toUpperCase()})`
-                      : 'Demo Mode (Fallback)'}
+                  : apiBootstrapping && !health
+                    ? 'Connecting to API...'
+                    : useDemo
+                      ? 'Demo Mode (No API Key Needed)'
+                      : health?.live_ai_configured
+                        ? `Live AI (${health.active_provider.toUpperCase()})`
+                        : 'Demo Mode (Fallback)'}
               </span>
               {health?.live_ai_configured && !apiOffline && (
                 <button
@@ -630,12 +668,21 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {apiWakingSlowly && apiBootstrapping && (
+          <div className="mb-5 flex items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-700" />
+            <div>
+              <span className="font-semibold">Waking hosted backend server...</span> Render free-tier cold starts typically take 20–50 seconds on the first visit. You can already paste your request below.
+            </div>
+          </div>
+        )}
+
         {apiOffline && (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
               <div>
-                <span className="font-semibold">Backend API not reachable yet.</span> If the hosted Render service is waking from cold start, click Retry in a few seconds.
+                <span className="font-semibold">Backend API did not respond in time.</span> If the hosted Render service is finishing a cold start, click Retry Connection.
               </div>
             </div>
             <button
@@ -731,10 +778,30 @@ export default function App() {
                     />
                   </div>
 
+                  {slowAnalyzeNotice && analyzing && (
+                    <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-700" />
+                      <span>
+                        Still waiting on the backend (Render free-tier cold starts can take 20–50s). Please keep this tab open—duplicate submissions are disabled.
+                      </span>
+                    </div>
+                  )}
+
                   {analyzeError && (
-                    <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
-                      <AlertCircle className="h-4 w-4 shrink-0" />
-                      <span>{analyzeError}</span>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{analyzeError}</span>
+                      </div>
+                      {trimmedReqLength >= 15 && !analyzing && (
+                        <button
+                          type="button"
+                          onClick={handleAnalyze}
+                          className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-900 hover:bg-rose-100"
+                        >
+                          Retry Analysis
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -799,7 +866,14 @@ export default function App() {
 
                   {samples.length === 0 ? (
                     <div className="mt-4 rounded-xl border border-dashed border-stoneBorder bg-canvas p-4 text-xs text-mutedInk">
-                      Sample requests load automatically once connected to the BriefReady API. You can still paste any custom text on the left.
+                      {apiBootstrapping ? (
+                        <span className="inline-flex items-center gap-2">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-olive" />
+                          Loading sample requests from API...
+                        </span>
+                      ) : (
+                        'Sample requests load automatically once connected to the BriefReady API. You can still paste any custom text on the left.'
+                      )}
                     </div>
                   ) : (
                     <div className="mt-4 space-y-3">

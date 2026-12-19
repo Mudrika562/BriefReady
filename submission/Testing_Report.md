@@ -9,11 +9,11 @@
 ## 1. Automated Backend & Pipeline Tests (`pytest -v`)
 
 Command executed: `.\.venv\Scripts\python.exe -m pytest -v` (inside `backend/`)  
-Result: **7 passed, 0 failed** (1.38s)
+Result: **7 passed, 0 failed** (1.33s)
 
 | Test Case | What Was Tested | Result |
 | :--- | :--- | :--- |
-| `test_health_and_cors` | `GET /api/health` status, demo availability, and Vercel CORS header (`Access-Control-Allow-Origin`) | **PASSED** |
+| `test_health_and_cors` | `GET /api/health` status, demo availability, Vercel CORS header, and `http://localhost:5173` CORS header | **PASSED** |
 | `test_all_three_curated_samples` | All 3 samples (`saas-portal`, `bakery-ecommerce`, `fitness-mvp`): 3-state counts, zero fabricated quotes on `Missing`, verified verbatim quotes on `Confirmed`, Interpretation Lab options, Risk Radar consequences & `score_factors`, Clarification Questions | **PASSED** |
 | `test_multi_ambiguity_and_repeated_sentences` | Repeated identical sentences deduplicated; single sentence with multiple vague terms (`modern, premium`, `simple admin panel`, `ASAP`) flags multiple distinct ambiguities with `deliverable_difference` and `is_confirmed=False` | **PASSED** |
 | `test_hostile_input_validation_and_low_signal` | Empty `""`, whitespace-only `"                    "`, short `"short text"`, and oversized (`15,001` chars) return HTTP `422`; gibberish + `<script>` tags return `low_signal_warning` with `0` fabricated confirmed deliverables | **PASSED** |
@@ -26,8 +26,8 @@ Result: **7 passed, 0 failed** (1.38s)
 ## 2. Frontend TypeScript & Production Build (`npm run build`)
 
 Command executed: `npm.cmd run build` (`tsc && vite build` inside `frontend/`)  
-Result: **PASSED** (8.33s, 1585 modules transformed, 0 TypeScript or Vite errors).  
-Output bundle: `dist/index.html` (1.33 kB), `dist/assets/index-CUmmmeGP.css` (21.50 kB), `dist/assets/index-BJKQDoac.js` (225.10 kB).
+Result: **PASSED** (9.32s, 1585 modules transformed, 0 TypeScript or Vite errors).  
+Output bundle: `dist/index.html` (1.33 kB), `dist/assets/index-mclOjyZz.css` (21.70 kB), `dist/assets/index-Di4bOn-2.js` (228.18 kB).
 
 ---
 
@@ -56,5 +56,5 @@ Result: **PASSED (11/11 checks true, 0 page errors)**.
 
 ## 4. Hosted Backend Verification (Pre-Push & Post-Push)
 
-- **Pre-push check:** `GET https://briefready-api-sqyy.onrender.com/api/health` returned `200 OK` (`{"status":"ok","service":"BriefReady API","version":"1.0.0","active_provider":"demo","demo_mode_available":true,"live_ai_configured":false}`).
-- **Post-push production verification:** Executed after committing and pushing Round 3 changes to `Mudrika562/BriefReady` (recorded in final release summary).
+- **Cold-start & connectivity check:** Initial `GET https://briefready-api-sqyy.onrender.com/api/health` timed out at `25s` during Render free-tier cold start, then returned `200 OK` after warming up (`{"status":"ok","service":"BriefReady API","version":"1.0.0","active_provider":"demo","demo_mode_available":true,"live_ai_configured":false}`).
+- **Post-push production verification:** Executed after pushing the final commit to `Mudrika562/BriefReady` (`main`) — live Render API endpoints and production frontend preview connected to the live Render backend verified below.

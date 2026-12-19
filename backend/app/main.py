@@ -44,6 +44,10 @@ _raw_origins = os.getenv(
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173",
 )
 allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+for _local_origin in ("http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173"):
+    if _local_origin not in allowed_origins:
+        allowed_origins.append(_local_origin)
+
 allowed_origin_regex = os.getenv(
     "ALLOWED_ORIGIN_REGEX",
     r"^https://[a-zA-Z0-9-]+\.vercel\.app$",

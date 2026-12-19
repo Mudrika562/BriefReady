@@ -152,8 +152,17 @@ export function ScopeGuardView({
         />
 
         {error && (
-          <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-            {error}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+            <span>{error}</span>
+            {trimmedLen >= 10 && !loading && (
+              <button
+                type="button"
+                onClick={onCompare}
+                className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-900 hover:bg-rose-100"
+              >
+                Retry Comparison
+              </button>
+            )}
           </div>
         )}
 

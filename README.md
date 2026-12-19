@@ -64,7 +64,7 @@ BriefReady makes uncertainty explicit and traceable:
 
 ```text
 React + TypeScript + Vite (Vercel)
-        │  HTTPS REST JSON (/api/*) + 35s AbortController timeout
+        │  HTTPS REST JSON (/api/*) + 65s/75s cold-start timeouts & GET retry
         ▼
 FastAPI + Pydantic v2 (Render: https://briefready-api-sqyy.onrender.com)
         ├── Provider Router (ai_pipeline.py)
@@ -243,7 +243,7 @@ See [docs/API.md](docs/API.md) and [submission/Testing_Report.md](submission/Tes
 - **Single-Browser Persistence:** Saved analyses and brief edits live in browser `localStorage` rather than a multi-user cloud database.
 - **Deterministic Heuristic Scope:** When running without an external LLM key on custom text outside the 3 curated samples, extraction relies on deterministic regex/clause heuristics rather than deep semantic inference.
 - **English-Language Tuning:** Heuristic ambiguity triggers and sample scenarios are tuned for English project requests.
-- **Render Free-Tier Cold Start:** On Render's free plan, the first API request after idle periods can take 20–50 seconds while the container wakes; the frontend displays a clear timeout/retry prompt if a cold start exceeds 35 seconds.
+- **Render Free-Tier Cold Start:** On Render's free plan, the first API request after idle periods can take 20–50 seconds while the container wakes; the frontend waits up to 65–75 seconds, automatically retries initial GET bootstrap calls once, displays a progressive cold-start status message, and prevents duplicate analysis submissions while in flight.
 
 ---
 

@@ -82,7 +82,7 @@ BriefReady is intentionally designed as a **structured, evidence-traceable align
 ## 5. Frontend Module Breakdown
 
 - `frontend/src/App.tsx`: Orchestrates the 6-tab workflow (`#input`, `#analysis`, `#lab`, `#questions`, `#brief`, `#scope-guard`), URL hash sync (for browser Back/Forward navigation), `localStorage` persistence, and API offline/retry handling.
-- `frontend/src/api.ts`: Typed `fetch` wrapper with 35-second `AbortController` timeouts and user-friendly error formatting.
+- `frontend/src/api.ts`: Typed `fetch` wrapper with cold-start-resilient `65s`/`75s` `AbortController` timeouts, automatic one-time retry on idempotent GET bootstrap requests, and user-friendly error normalization.
 - `frontend/src/components/SourcePanel.tsx`: Pinned read-only view of the original client request with live substring highlighting.
 - `frontend/src/components/AnalysisView.tsx`: Displays KPIs, conflicts, filterable Confirmed/Unclear/Missing cards, inline editing, live Risk Radar with expandable score criteria & consequences, and Validation Audit.
 - `frontend/src/components/InterpretationLabView.tsx`: Highlights ambiguous phrases inside source quotes, contrasts options with Deliverable Impact, and supports Confirm / Ask Client First / Reset actions.

@@ -20,6 +20,10 @@ def test_health_and_cors():
     assert data["demo_mode_available"] is True
     assert res.headers.get("access-control-allow-origin") == "https://briefready-app.vercel.app"
 
+    local_res = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
+    assert local_res.status_code == 200
+    assert local_res.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
 
 def test_all_three_curated_samples():
     samples = client.get("/api/samples").json()
